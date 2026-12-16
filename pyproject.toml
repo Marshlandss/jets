@@ -7,7 +7,7 @@ name            = "jets"
 version         = "0.1.0"
 description     = "Measure supermassive black hole jet and cosmic web filament orientations, and gauge their alignment."
 readme          = "README.md"
-authors         = [{name = "Ruby Yao", email = "ryao@caltech.edu"}, {name = "Martijn S.S.L. Oei", email = "oei@caltech.edu"}]
+authors         = [{name = "Ruby Yao", email = "ryao5@go.pasadena.edu"}, {name = "Martijn S.S.L. Oei", email = "oei@caltech.edu"}]
 requires-python = ">=3.11"
 license         = "MIT"
 license-files   = ["LICENSE"]
