@@ -1,3 +1,5 @@
+"""
+"""
 # Imports: third-party
 import numpy as np
 from astropy.io import fits
@@ -8,18 +10,13 @@ import pandas as pd
 from jets.catalogue_utils import import_data, find_matching_index
 from jets.paths import DIR_OUTPUT
 
-# === import data ===
-pathExcel              = DIR_OUTPUT / "catalogues" / f"catalogue_jet_Mpc.xlsx"
-pathPlots              = DIR_OUTPUT / f"plots_jet_orientation_Mpc"
-pathCatalogueMean = DIR_OUTPUT / "catalogues" / f"catalogue_filament_Mpc_mean.xlsx"
-
-
+# Initialize settings.
 jet_data_Mpc        = DIR_OUTPUT / "catalogues" / f"catalogue_jet_Mpc.xlsx"
 filament_data_Mpc   = DIR_OUTPUT / "catalogues" / f"catalogue_filament_Mpc_mean.xlsx"
-# pa_data_Mpc         = # How do i get this 
+pa_data_Mpc         = DIR_OUTPUT / "catalogues" / f"catalogue_jet_filament_comparison_Mpc_mean.xlsx"
 jet_data_kpc        = DIR_OUTPUT / "catalogues" / f"catalogue_jet_kpc.xlsx"
 filament_data_kpc   = DIR_OUTPUT / "catalogues" / f"catalogue_filament_kpc_mean.xlsx"
-# pa_data_kpc         = 
+pa_data_kpc         = DIR_OUTPUT / "catalogues" / f"catalogue_jet_filament_comparison_kpc_mean.xlsx"
 
 # === load in data ===
 jet_df_Mpc = pd.read_excel(jet_data_Mpc)
@@ -107,7 +104,7 @@ in_cluster = np.array([
 print(pa_df_kpc.head())
 
 # save location
-save_loc = "/content/drive/MyDrive/Internships/caltech/astro_project/analysis/Final/summary_catalogue15.fits"
+save_loc = DIR_OUTPUT / "catalogues" / f"summary_catalogue.fits"
 
 # === data columns ===
 c_ras = fits.Column(name='right_ascension (deg)', format='D', array=ra)
