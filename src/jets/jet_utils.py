@@ -81,11 +81,13 @@ def check_if_file_exists_in_correct_location(adjustment_status, a_loc, sa_loc, m
 
 def defineJetSystemNames(rightAscensions, declinations):
     """
-    Designate jet systems by their host galaxy coordinates, in the format 'JHHMMSS+DDMMSS', rounded to whole seconds.
+    Designate jet systems by their host galaxy coordinates (J2000), in the format 'JHHMMSS.s+DDMMSS', following the IAU
+    recommendations for positional designations: coordinates are truncated, not rounded, and right ascension carries one
+    more significant digit than declination (0.1 s of time spans 1.5" cos(declination) on the sky, comparable to 1" in
+    declination). Integer arithmetic, rather than astropy's sexagesimal formatting, keeps the designations identical across
+    astropy versions; astropy 6.1, for instance, rounds seconds from 59.0 upwards to the next minute.
 
     Host galaxy coordinates affect the inferred jet orientation, so a change in them should show in the designation.
-    A change of an arcsecond or more in declination always does. A second of time in right ascension, however,
-    spans 15" on the sky at declination 0 deg (and 15" * cos(declination) in general), so small right ascension changes may not.
 
     Parameters
     ----------
@@ -99,9 +101,13 @@ def defineJetSystemNames(rightAscensions, declinations):
     np.ndarray of str
         Designations, one per jet system. Raises a ValueError if two jet systems receive the same designation.
     """
-    coordinates = SkyCoord(rightAscensions, declinations, unit = "deg")
-    names       = np.char.add(np.char.add("J", coordinates.ra.to_string(unit = "hourangle", sep = "", precision = 0, pad = True)),
-                              coordinates.dec.to_string(sep = "", precision = 0, pad = True, alwayssign = True))
+    rightAscensions = np.asarray(rightAscensions, dtype = float) % 360.                # in deg
+    declinations    = np.asarray(declinations,    dtype = float)                       # in deg
+    tenthsSecond    = np.floor(rightAscensions * 2400. + 1e-6).astype(np.int64)         # in 0.1 s of time; 1e-6 guards exact boundaries against rounding error
+    arcseconds      = np.floor(np.abs(declinations) * 3600. + 1e-6).astype(np.int64)    # in arcsec; truncated towards zero
+    names           = np.array([f"J{t // 36000:02d}{t // 600 % 60:02d}{t // 10 % 60:02d}.{t % 10:d}"
+                                f"{'-' if d < 0 else '+'}{a // 3600:02d}{a // 60 % 60:02d}{a % 60:02d}"
+                                for t, a, d in zip(tenthsSecond, arcseconds, declinations)])
     if len(set(names)) < len(names):
         raise ValueError("Two jet systems share a designation.")
     return names
@@ -111,8 +117,8 @@ def loadRedshifts(pathCatalogue, namesColumn, rightAscensionsReference, declinat
     """
     Look up the host galaxy redshift of each jet system at ('rightAscensionsReference', 'declinationsReference') in the
     jet system catalogue at 'pathCatalogue', as that of the nearest catalogue row. Matching is by position rather than by
-    designation, because designations depend on the astropy version: some versions round seconds from 59.0 upwards to
-    the next minute, so that recomputed designations need not equal stored ones. Only the three columns needed are read,
+    designation, because stored designations may have been made under another convention or astropy version than the
+    current 'defineJetSystemNames', so that recomputed designations need not equal stored ones. Only the three columns needed are read,
     so that a large catalogue (e.g. 'agn-v1.1.fits', 2.2 GB) need not fit in memory.
 
     Parameters
