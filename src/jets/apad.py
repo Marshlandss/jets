@@ -1,7 +1,52 @@
 """
 Martijn Oei & Ruby Yao, September 12026
 """
+# Imports: third-party
 import numpy as np
+
+
+def convertCartesianToPositionAngles(axes, rightAscensions, declinations):
+    """
+    Project 3D axes onto the plane of the sky at the host galaxies at ('rightAscensions', 'declinations'), and return the
+    position angles of the projections, measured from north through east (Eqs. 2-6 of the paper). Axes are undirected, so
+    their position angles lie in [0, 180). An axis along the line of sight has no projection, and gets NaN.
+
+    Parameters
+    ----------
+    axes            : array of shape (n, 3); Cartesian vectors (x, y, z) in the equatorial frame of BORG SDSS, of any length
+    rightAscensions : array of shape (n,); in deg
+    declinations    : array of shape (n,); in deg
+
+    Returns
+    -------
+    array of shape (n,); position angles, in deg, in [0, 180)
+    """
+    alphas       = np.radians(rightAscensions) # in rad
+    deltas       = np.radians(declinations)    # in rad
+    linesOfSight = np.stack([ np.cos(deltas) * np.cos(alphas),  np.cos(deltas) * np.sin(alphas), np.sin(deltas)], axis = 1)
+    norths       = np.stack([-np.sin(deltas) * np.cos(alphas), -np.sin(deltas) * np.sin(alphas), np.cos(deltas)], axis = 1)
+    projections  = axes - np.sum(axes * linesOfSight, axis = 1)[ : , None] * linesOfSight
+    projections  = projections / np.linalg.norm(projections, axis = 1)[ : , None]
+    signs        = np.sign(np.sum(np.cross(projections, norths) * linesOfSight, axis = 1))
+    return np.degrees(signs * np.arccos(np.clip(np.sum(projections * norths, axis = 1), -1, 1))) % 180
+
+
+def calculateAPADs(positionAngles1, positionAngles2):
+    """
+    Return the absolute position angle differences (APADs) between two sets of undirected position angles: the smallest
+    angle between the two orientations on the sky.
+
+    Parameters
+    ----------
+    positionAngles1 : array of shape (n,); in deg, in any range
+    positionAngles2 : array of shape (n,); in deg, in any range
+
+    Returns
+    -------
+    array of shape (n,); APADs, in deg, in [0, 90]
+    """
+    differences = np.abs(positionAngles1 - positionAngles2) % 180 # in deg
+    return np.minimum(differences, 180 - differences)
 
 
 class PADifferencesInferrer:

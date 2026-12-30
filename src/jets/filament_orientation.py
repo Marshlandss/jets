@@ -443,7 +443,7 @@ def loadVoxelIndicesList(pathExcel, method):
 def loadFilamentAxes(pathExcel, method):
     """
     Load the best-fitting filament axes from the catalogue at 'pathExcel'.
-    'method' is "d" (direct) or "a" (adjusted).
+    'method' is "d" (direct) or "a" (adjusted) for the column density estimator, or "s" for the second-moment estimator.
     The axes are rebuilt from the stored azimuths and altitudes rather than read from the stored Cartesian components,
     so that they are of unit length to machine precision. Axes are undirected, so the sign is arbitrary.
 

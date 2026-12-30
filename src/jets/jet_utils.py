@@ -113,13 +113,47 @@ def defineJetSystemNames(rightAscensions, declinations):
     return names
 
 
+def lookUpByPosition(rightAscensions, declinations, values, rightAscensionsReference, declinationsReference,
+                     separationMaximum = 1., nameCatalogue = "catalogue"):
+    """
+    Look up, for each position at ('rightAscensionsReference', 'declinationsReference'), the value in 'values' of the nearest
+    catalogue position among ('rightAscensions', 'declinations'). Matching is by position rather than by designation, because
+    stored designations may have been made under another convention or astropy version than the current
+    'defineJetSystemNames', so that recomputed designations need not equal stored ones.
+
+    Parameters
+    ----------
+    rightAscensions          : array of shape (m,); catalogue right ascensions, in deg
+    declinations             : array of shape (m,); catalogue declinations, in deg
+    values                   : array of shape (m,); catalogue values to look up, of float type
+    rightAscensionsReference : array of shape (n,); right ascensions to look up, in deg
+    declinationsReference    : array of shape (n,); declinations to look up, in deg
+    separationMaximum        : float; largest allowed separation between a position and its catalogue position, in arcsec
+    nameCatalogue            : str; name of the catalogue in error messages
+
+    Returns
+    -------
+    array of shape (n,); the values at the nearest catalogue positions. Raises a ValueError if a position has no catalogue
+    position within 'separationMaximum', or if a second catalogue position within 'separationMaximum' lists a different value.
+    """
+    coordinates                         = SkyCoord(rightAscensions, declinations, unit = "deg")
+    coordinatesReference                = SkyCoord(rightAscensionsReference, declinationsReference, unit = "deg")
+    indices, separations, _             = coordinatesReference.match_to_catalog_sky(coordinates)
+    indicesSecond, separationsSecond, _ = coordinatesReference.match_to_catalog_sky(coordinates, nthneighbor = 2)
+    areFar       = separations.arcsec > separationMaximum
+    areDifferent = (values[indicesSecond] != values[indices]) & ~(np.isnan(values[indicesSecond]) & np.isnan(values[indices]))
+    areAmbiguous = (separationsSecond.arcsec <= separationMaximum) & areDifferent
+    if np.any(areFar) or np.any(areAmbiguous):
+        raise ValueError(f"'{nameCatalogue}': {np.sum(areFar)} positions without a catalogue position within {separationMaximum} arcsec, "
+                         f"{np.sum(areAmbiguous)} with catalogue positions of different values within it.")
+    return values[indices]
+
+
 def loadRedshifts(pathCatalogue, namesColumn, rightAscensionsReference, declinationsReference, separationMaximum = 1.):
     """
     Look up the host galaxy redshift of each jet system at ('rightAscensionsReference', 'declinationsReference') in the
-    jet system catalogue at 'pathCatalogue', as that of the nearest catalogue row. Matching is by position rather than by
-    designation, because stored designations may have been made under another convention or astropy version than the
-    current 'defineJetSystemNames', so that recomputed designations need not equal stored ones. Only the three columns needed are read,
-    so that a large catalogue (e.g. 'agn-v1.1.fits', 2.2 GB) need not fit in memory.
+    jet system catalogue at 'pathCatalogue', as that of the nearest catalogue row ('lookUpByPosition'). Only the three
+    columns needed are read, so that a large catalogue (e.g. 'agn-v1.1.fits', 2.2 GB) need not fit in memory.
 
     Parameters
     ----------
@@ -136,19 +170,40 @@ def loadRedshifts(pathCatalogue, namesColumn, rightAscensionsReference, declinat
     or if a second row within 'separationMaximum' lists a different redshift.
     """
     with fits.open(pathCatalogue, memmap = True) as listHDU:
-        table       = listHDU[1].data
-        coordinates = SkyCoord(np.array(table[namesColumn["rightAscension"]], dtype = float),
-                               np.array(table[namesColumn["declination"]],    dtype = float), unit = "deg")
-        redshifts   = np.array(table[namesColumn["redshift"]], dtype = float) # in 1
-    coordinatesReference                = SkyCoord(rightAscensionsReference, declinationsReference, unit = "deg")
-    indices, separations, _             = coordinatesReference.match_to_catalog_sky(coordinates)
-    indicesSecond, separationsSecond, _ = coordinatesReference.match_to_catalog_sky(coordinates, nthneighbor = 2)
-    areFar       = separations.arcsec > separationMaximum
-    areAmbiguous = (separationsSecond.arcsec <= separationMaximum) & (redshifts[indicesSecond] != redshifts[indices])
-    if np.any(areFar) or np.any(areAmbiguous):
-        raise ValueError(f"'{os.path.basename(pathCatalogue)}': {np.sum(areFar)} hosts without a row within {separationMaximum} arcsec, "
-                         f"{np.sum(areAmbiguous)} with rows of different redshifts within it.")
-    return redshifts[indices]
+        table           = listHDU[1].data
+        rightAscensions = np.array(table[namesColumn["rightAscension"]], dtype = float) # in deg
+        declinations    = np.array(table[namesColumn["declination"]],    dtype = float) # in deg
+        redshifts       = np.array(table[namesColumn["redshift"]],       dtype = float) # in 1
+    return lookUpByPosition(rightAscensions, declinations, redshifts, rightAscensionsReference, declinationsReference,
+                            separationMaximum, os.path.basename(pathCatalogue))
+
+
+def loadPositionAnglesJet(pathCatalogue, rightAscensionsReference, declinationsReference, separationMaximum = 1.):
+    """
+    Look up the jet position angle of each jet system at ('rightAscensionsReference', 'declinationsReference') in the
+    catalogue at 'pathCatalogue', as that of the nearest catalogue row ('lookUpByPosition'). Provisionally, the catalogue is
+    'summary_catalogue15.fits', which lists the jet systems of both samples with columns 'right_ascension (deg)',
+    'declination (deg)' and 'jet_PA (deg)'.
+
+    Parameters
+    ----------
+    pathCatalogue            : path to a FITS table
+    rightAscensionsReference : array of shape (n,); host galaxy right ascensions to look up, in deg
+    declinationsReference    : array of shape (n,); host galaxy declinations to look up, in deg
+    separationMaximum        : float; largest allowed separation between a host and its catalogue row, in arcsec
+
+    Returns
+    -------
+    array of shape (n,); jet position angles, in deg. Raises a ValueError if a host has no catalogue row within
+    'separationMaximum', or if a second row within 'separationMaximum' lists a different jet position angle.
+    """
+    with fits.open(pathCatalogue, memmap = True) as listHDU:
+        table           = listHDU[1].data
+        rightAscensions = np.array(table["right_ascension (deg)"], dtype = float) # in deg
+        declinations    = np.array(table["declination (deg)"],     dtype = float) # in deg
+        positionAngles  = np.array(table["jet_PA (deg)"],          dtype = float) # in deg
+    return lookUpByPosition(rightAscensions, declinations, positionAngles, rightAscensionsReference, declinationsReference,
+                            separationMaximum, os.path.basename(pathCatalogue))
 
 
 def saveJetSystemNames(pathExcel):
