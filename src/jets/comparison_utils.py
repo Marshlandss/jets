@@ -5,8 +5,8 @@ def calculate_points_r(ra, dec):
 
     """
     right_ascensions_matches = np.where(right_ascensions == ra)[0]
-    declinations_matches = np.where(declinations == dec)[0]
-    matched_index = -1
+    declinations_matches     = np.where(declinations == dec)[0]
+    matched_index            = -1
     if len(right_ascensions_matches) > 0 and len(declinations_matches) > 0:
         matched_index = int(next(iter(set(right_ascensions_matches) & set(declinations_matches))))
 
@@ -15,9 +15,9 @@ def calculate_points_r(ra, dec):
 
 def find_matching_index(ra, dec, ras, decs):
 
-    possible_matches_ra = np.where(ras == ra)[0]
+    possible_matches_ra  = np.where(ras == ra)[0]
     possible_matches_dec = np.where(decs == dec)[0]
-    matched_index = -1
+    matched_index        = -1
 
     if len(possible_matches_ra) > 0 and len(possible_matches_dec) > 0:
         matched_index = int(next(iter(set(possible_matches_ra) & set(possible_matches_dec))))
@@ -27,6 +27,7 @@ def find_matching_index(ra, dec, ras, decs):
         matched_index = -1
 
     return matched_index
+
 
 def angle_to_unit_vector(az, alt):
     """
@@ -40,15 +41,17 @@ def angle_to_unit_vector(az, alt):
 
     return numpy.array([x, y, z])
 
+
 def calculate_f_perpendicular_unit(l_unit, f_unit):
     """
 
     """
-    f_perpendicular             = np.array(f_unit - l_unit * np.dot(l_unit, f_unit))
-    f_perpendicular_magnitude   = math.sqrt(sum(x**2 for x in f_perpendicular))
-    f_perpendicular_unit        = f_perpendicular / f_perpendicular_magnitude
+    f_perpendicular           = np.array(f_unit - l_unit * np.dot(l_unit, f_unit))
+    f_perpendicular_magnitude = math.sqrt(sum(x**2 for x in f_perpendicular))
+    f_perpendicular_unit      = f_perpendicular / f_perpendicular_magnitude
 
     return f_perpendicular_unit
+
 
 def calculate_n_unit(ra, dec):
     """
@@ -68,14 +71,14 @@ def calculate_pa(voxel_index, filament_az, filament_alt, ra, dec):
 
     """
 
-    l_unit                      = angle_to_unit_vector(ra, dec)
-    f_unit                      = angle_to_unit_vector(filament_az, filament_alt)
-    f_perpendicular_unit        = calculate_f_perpendicular_unit(l_unit, f_unit)
-    n_unit                      = calculate_n_unit(ra, dec)
+    l_unit               = angle_to_unit_vector(ra, dec)
+    f_unit               = angle_to_unit_vector(filament_az, filament_alt)
+    f_perpendicular_unit = calculate_f_perpendicular_unit(l_unit, f_unit)
+    n_unit               = calculate_n_unit(ra, dec)
 
     direction = np.dot(np.cross(n_unit, f_perpendicular_unit), l_unit)
-    dot = np.dot(n_unit, f_perpendicular_unit)
-    pa = np.arccos(np.clip(dot, -1, 1))
+    dot       = np.dot(n_unit, f_perpendicular_unit)
+    pa        = np.arccos(np.clip(dot, -1, 1))
 
     if direction > 0:
         pa = -1 * pa + np.pi
@@ -87,12 +90,13 @@ def calculate_pa(voxel_index, filament_az, filament_alt, ra, dec):
 
     return pa
 
+
 def update_sheet(df_existing, new_instance_data, excel_location):
     """
 
     """
     # Searches for existing entry for host galaxy using ra and dec
-    match           = (df_existing["right_ascension (deg)"] == right_ascension) & (df_existing["declination (deg)"] == declination)
+    match = (df_existing["right_ascension (deg)"] == right_ascension) & (df_existing["declination (deg)"] == declination)
     if not match.empty:
         df_existing = df_existing[df_existing["right_ascension (deg)"] != right_ascension] # deletes matched entry
 
