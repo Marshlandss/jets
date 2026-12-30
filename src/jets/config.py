@@ -54,6 +54,11 @@ FILAMENT_RADIUS_CUTOUT   = 5    # in BORG voxel side lengths; covers 4.5 FILAMEN
 HOST_VELOCITY_DISPERSION = 300. # in km/s; line-of-sight peculiar velocity dispersion of host galaxies
 FILAMENT_NUMBER_OF_DRAWS = 100  # in 1; peculiar velocity draws per host
 
+# Set brightest cluster galaxy (BCG) parameters.
+NAME_CATALOGUE_CLUSTERS = "clusters_wen_han_12024.dat" # in 'DIR_INPUT / "catalogues"'; table 2 of Wen & Han (12024), clusters from the DESI Legacy Imaging Surveys
+CLUSTER_MASS_500_MIN    = 1.                           # in 10^14 Msun; Wen & Han (12024) list clusters down to 0.47; a higher threshold keeps jet systems in groups, as M500 follows from richness with 0.2 dex scatter
+BCG_SEPARATION_MAX      = 6.                           # in arcsec; a host this close to a cluster position (that of its BCG) is that BCG
+
 # Set saving parameters.
 SAVING_PLOTS    = True
 # If True:  Replaces all files
