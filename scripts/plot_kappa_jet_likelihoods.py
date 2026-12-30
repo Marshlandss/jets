@@ -16,6 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 # Imports: first-party
 from jets.apad import calculatePosteriorKappaJet, calculateQuantilesPosterior
+from jets.config import FILAMENT_ERROR_UNMODELLED_MEDIAN
 from jets.paths import DIR_OUTPUT
 
 
@@ -78,8 +79,9 @@ plt.rcParams.update({
 labelsSample          = ("Mpc", "kpc")
 labelMethod           = "s"                                                         # filament orientation estimator
 labelsBudget          = {"B0" : "no filament orientation error",
-                         "B1" : "localization, posterior, and voxelization errors"} # budgets drawn, if fitted
-stylesBudget          = {"B0" : "--", "B1" : "-"}
+                         "B1" : "localization, posterior, and voxelization errors",
+                         "B2" : f"additional {FILAMENT_ERROR_UNMODELLED_MEDIAN:.0f}° systematic error"} # budgets drawn, if fitted
+stylesBudget          = {"B0" : "--", "B1" : "-", "B2" : ":"}
 budgetsMarked         = ("B1",)                                                     # budgets whose maximum and credible interval are drawn
 coloursSample         = {"Mpc" : "darkorange", "kpc" : "mediumpurple"}              # as in the APAD figures
 supportKappaFlat      = (-10, 10)                                                   # in 1; of the prior flat in kappa_j
