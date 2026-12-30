@@ -5,10 +5,12 @@ Martijn Oei & Ruby Yao, September 12026
 import numpy as np
 import pandas as pd
 from scipy import stats
+from scipy.integrate import cumulative_trapezoid, trapezoid
+from scipy.interpolate import CubicSpline
 # Imports: first-party
 from jets.filament_orientation import loadFilamentAxes
 from jets.jet_utils import loadPositionAnglesJet
-from jets.watson import sampleZsWatson
+from jets.watson import polynomialLegendreMean, sampleZsWatson
 
 
 def convertCartesianToPositionAngles(axes, rightAscensions, declinations):
@@ -284,3 +286,51 @@ def summarizeLikelihoodKappaJet(kappasJet, logLikelihoods):
             bounds.append(kappasJet[index] + fraction * (kappasJet[index + step] - kappasJet[index]))
     significance = np.sign(kappasJet[indexMax]) * np.sqrt(2 * (logLikelihoods[indexMax] - logLikelihoods[indexZero])) # in sigma
     return kappasJet[indexMax], bounds[0], bounds[1], significance
+
+
+def calculatePosteriorKappaJet(kappasJet, logLikelihoods, kappasFine, prior = "kappa"):
+    """
+    Return the posterior probability density of kappa_j on the grid 'kappasFine', whose range is the prior's support.
+    The log-likelihoods tabulated on 'kappasJet' are interpolated by a cubic spline and multiplied by a prior that is flat
+    in kappa_j ("kappa") or flat in the jets' mean <P_2(cos theta)> about the true filament axis ("P2"). For the latter,
+    the prior density in kappa_j is d<P_2>/d kappa_j, which vanishes for kappa_j -> -infinity, where <P_2> -> -1/2: the
+    posterior then stays proper where the likelihood levels off.
+
+    Parameters
+    ----------
+    kappasJet      : array of shape (k,); grid of the log-likelihoods, in 1
+    logLikelihoods : array of shape (k,); in 1
+    kappasFine     : array of shape (m,); increasing grid within the range of 'kappasJet', in 1
+    prior          : str; "kappa" or "P2"
+
+    Returns
+    -------
+    array of shape (m,); posterior probability density, normalized over 'kappasFine', in 1
+    """
+    logLikelihoodsFine = CubicSpline(kappasJet, logLikelihoods)(kappasFine)      # in 1
+    densities          = np.exp(logLikelihoodsFine - np.max(logLikelihoodsFine)) # in 1
+    if prior == "P2":
+        polynomialsLegendreMean = [polynomialLegendreMean(kappaJet, 2) for kappaJet in kappasJet] # in 1
+        densities              *= CubicSpline(kappasJet, polynomialsLegendreMean)(kappasFine, 1)  # in 1; d<P_2>/d kappa_j
+    elif prior != "kappa":
+        raise ValueError(f"Unknown prior '{prior}'; choose \"kappa\" or \"P2\".")
+    return densities / trapezoid(densities, kappasFine)
+
+
+def calculateQuantilesPosterior(kappasFine, densities, probabilities):
+    """
+    Return the quantiles of a posterior probability density tabulated on a fine grid, from its cumulative distribution
+    (trapezoidal rule, linearly interpolated).
+
+    Parameters
+    ----------
+    kappasFine    : array of shape (m,); increasing grid, in 1
+    densities     : array of shape (m,); probability density on 'kappasFine', in 1
+    probabilities : sequence; cumulative probabilities, in [0, 1]
+
+    Returns
+    -------
+    array of shape (len('probabilities'),); in 1
+    """
+    distributionCumulative = cumulative_trapezoid(densities, kappasFine, initial = 0) # in 1
+    return np.interp(probabilities, distributionCumulative / distributionCumulative[-1], kappasFine)
