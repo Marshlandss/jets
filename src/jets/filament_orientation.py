@@ -388,9 +388,9 @@ def findFilamentOrientationsSecondMoment(densities, positions, linesOfSight, wid
     eigenvalues        = np.full((numberOfJetSystems, 3), np.nan)
     for indexJetSystem in range(numberOfJetSystems):
         axes[indexJetSystem], eigenvaluesHost = axisSecondMoment(densities, positions[indexJetSystem])
-        eigenvalues[indexJetSystem]           = eigenvaluesHost / np.sum(eigenvaluesHost)
-        axesDraws[indexJetSystem]             = axesSecondMomentDraws(densities, positions[indexJetSystem], linesOfSight[indexJetSystem],
-                                                                      widthsShift[indexJetSystem], RNG, numberOfDraws)
+        eigenvalues[indexJetSystem] = eigenvaluesHost / np.sum(eigenvaluesHost)
+        axesDraws[indexJetSystem]   = axesSecondMomentDraws(densities, positions[indexJetSystem], linesOfSight[indexJetSystem],
+                                                            widthsShift[indexJetSystem], RNG, numberOfDraws)
     errorsLocalization = np.median(axialSeparationCartesian(axesDraws, axes[ : , None]), axis = 1) # in deg
     return axes, axesDraws, eigenvalues, errorsLocalization
 
@@ -421,7 +421,7 @@ def writeFilamentOrientationsSecondMoment(pathExcel, axes, eigenvalues, errorsLo
     errorsLocalization : array of shape (numberOfJetSystems,); in deg
     """
     azimuths, altitudes = convertCartesianToSpherical(axes[ : , 0], axes[ : , 1], axes[ : , 2])
-    dataFrame           = pd.read_excel(pathExcel)
+    dataFrame = pd.read_excel(pathExcel)
     dataFrame["best_angle_s (az,alt)(deg)"]     = [f"[{az:.3f}, {alt:.3f}]" for az, alt in zip(azimuths, altitudes)]
     dataFrame["cartesian_best_angle_s (x,y,z)"] = [f"[{x:.5f}, {y:.5f}, {z:.5f}]" for x, y, z in axes]
     dataFrame["eigenvalues_s (1)"]              = [f"[{a:.5f}, {b:.5f}, {c:.5f}]" for a, b, c in eigenvalues]

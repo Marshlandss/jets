@@ -35,11 +35,11 @@ for labelSample in labelsSample:
     pathExcel = DIR_OUTPUT / "catalogues" / f"catalogue_filament_{labelSample}_mean.xlsx"
 
     # Place the hosts in the box, at their redshift-space positions; redshifts come from the sample's jet system catalogue.
-    catalogue                            = pd.read_excel(pathExcel)
-    rightAscensions                      = catalogue["right_ascension (deg)"].to_numpy() # in deg
-    declinations                         = catalogue["declination (deg)"].to_numpy()     # in deg
-    redshifts                            = loadRedshifts(DIR_INPUT / "catalogues" / SAMPLES[labelSample]["nameCatalogue"],
-                                                         SAMPLES[labelSample]["namesColumn"], rightAscensions, declinations)
+    catalogue       = pd.read_excel(pathExcel)
+    rightAscensions = catalogue["right_ascension (deg)"].to_numpy() # in deg
+    declinations    = catalogue["declination (deg)"].to_numpy()     # in deg
+    redshifts       = loadRedshifts(DIR_INPUT / "catalogues" / SAMPLES[labelSample]["nameCatalogue"], SAMPLES[labelSample]["namesColumn"],
+                                    rightAscensions, declinations)
     positions, linesOfSight, widthsShift = positionsBox(rightAscensions, declinations, redshifts)
 
     # Find the second-moment orientations and their localization errors.

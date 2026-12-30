@@ -27,6 +27,8 @@ A package function does not print (except for progress reporting in long-running
 
 - Every physical quantity carries a unit comment at its definition: e.g. `# in deg` and `# in Mpc`. Dimensionless quantities are not exempted: e.g. `# in 1` or `# in %`. Write compound units with slashes: e.g. `# in g/m^3` and `# in km/s/Mpc`.
 - Within a block of assignments, align the `=` signs and trailing comments. Alignment is per block, not per file.
+  The longest single target sets the column: a line that unpacks several outputs (`a, b, c = f()`) does not, and keeps
+  one space before `=` where it is longer.
 - Comments explain intent, not mechanics: e.g. no `# increment i`.
 - No commented-out code. Superseded code lives in git history. Delete it.
 
