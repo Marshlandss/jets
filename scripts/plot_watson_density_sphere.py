@@ -3,8 +3,10 @@ Draw the Watson distribution of the jet axes of one jet system sample about the 
 jet Watson concentration kappa_j (filament orientation error budget 'labelBudget', fitted by 'fit_kappa_jet.py'), as a
 probability density on the unit sphere. The filament axis runs through the poles; the equator holds the jet axes
 perpendicular to it. The density is shown relative to an isotropic distribution, 1 / (4 pi), on a diverging colour scale
-that is white at isotropy, with lines of latitude every 15 deg (the equator heavier). The sphere is seen orthographically
-from 'elevation' above the equatorial plane, and is opaque: the hidden parts of the lines are left out.
+that is white at isotropy, with lines of latitude every 15 deg (the equator heavier). Those in 'latitudesLabelled' are
+labelled beyond the sphere's outline, at the end of a tick that runs outward along the radius from the line's rightmost
+visible point. The sphere is seen orthographically from 'elevation' above the equatorial plane, and is opaque: the hidden
+parts of the lines are left out.
 kappa_j is found as in 'plot_kappa_jet_likelihoods.py': the maximum of the cubic spline through the log-likelihoods.
 The figure spans one column of A&A.
 """
@@ -37,23 +39,25 @@ plt.rcParams.update({
     "pdf.fonttype":     42})
 
 # Initialize settings.
-labelSample    = "Mpc"
-labelMethod    = "s"                                    # filament orientation estimator
-labelBudget    = "B1"                                   # localization, posterior, and voxelization errors
-stepKappaFine  = 1e-3                                   # in 1; of the spline evaluation
-elevation      = np.radians(30)                         # in rad; of the viewing direction
-latitudes      = np.radians(np.arange(-75, 76, 15))     # in rad
-lengthAxis     = 1.5                                    # in 1; of each half of the filament axis drawn, in sphere radii
-limitsDensity  = (0, 2)                                 # in 1; relative to isotropy
-numberOfPixels = 1600                                   # across the sphere
-colourSample   = "darkorange"                           # as in the APAD figures; for densities above isotropy
-colourDeficit  = "#78B0E0"                              # as light as 'colourSample' (CIELAB L* = 70); for densities below
-colourLines    = "0.3"
-colourOutline  = "0.25"
-colourAxis     = "0.15"
-colourText     = "#6B6B6B"
-widthFigure    = 4.34                                   # in inches; before cropping to one column of A&A
-heightFigure   = 3.45                                   # in inches; before cropping
+labelSample       = "Mpc"
+labelMethod       = "s"                                 # filament orientation estimator
+labelBudget       = "B1"                                # localization, posterior, and voxelization errors
+stepKappaFine     = 1e-3                                # in 1; of the spline evaluation
+elevation         = np.radians(30)                      # in rad; of the viewing direction
+latitudes         = np.radians(np.arange(-75, 76, 15))  # in rad
+latitudesLabelled = np.radians(np.arange(-30, 61, 30))  # in rad; each must be visible: from 30 deg, the -60 deg line lies behind the sphere
+lengthAxis        = 1.5                                 # in 1; of each half of the filament axis drawn, in sphere radii
+lengthTicks       = .04                                 # in 1; of the latitude ticks, in sphere radii
+limitsDensity     = (0, 2)                              # in 1; relative to isotropy
+numberOfPixels    = 1600                                # across the sphere
+colourSample      = "darkorange"                        # as in the APAD figures; for densities above isotropy
+colourDeficit     = "#78B0E0"                           # as light as 'colourSample' (CIELAB L* = 70); for densities below
+colourLines       = "0.3"
+colourOutline     = "0.25"
+colourAxis        = "0.15"
+colourText        = "#6B6B6B"
+widthFigure       = 4.02                                # in inches; before cropping to one column of A&A
+heightFigure      = 3.19                                # in inches; before cropping
 
 # Find the maximum-likelihood kappa_j.
 logLikelihoods = np.load(DIR_OUTPUT / f"kappa_jet_log_likelihoods_{labelSample}_{labelMethod}.npz")
@@ -87,6 +91,17 @@ for latitude in latitudes:
 anglesOutline = np.linspace(0, 2 * np.pi, 721) # in rad
 panel.plot(np.cos(anglesOutline), np.sin(anglesOutline), color = colourOutline, linewidth = .8, zorder = 3)
 
+# Label lines of latitude beyond the outline, with a tick along the radius from each line's rightmost visible point.
+for latitude in latitudesLabelled:
+    usLatitude, wsLatitude, depths = projectOrthographically(np.cos(latitude) * np.cos(longitudes), np.cos(latitude) * np.sin(longitudes),
+                                                             np.full_like(longitudes, np.sin(latitude)))
+    indexRightmost = np.argmax(np.where(depths >= 0, usLatitude, -np.inf))
+    angleTick      = np.arctan2(wsLatitude[indexRightmost], usLatitude[indexRightmost])                            # in rad
+    radiiTick      = np.array([np.hypot(usLatitude[indexRightmost], wsLatitude[indexRightmost]), 1 + lengthTicks]) # in 1
+    panel.plot(radiiTick * np.cos(angleTick), radiiTick * np.sin(angleTick), color = colourText, linewidth = .6, zorder = 3)
+    panel.text((1 + 1.5 * lengthTicks) * np.cos(angleTick), (1 + 1.5 * lengthTicks) * np.sin(angleTick), rf"${np.degrees(latitude):.0f}^\circ$",
+               ha = "left", va = "center", fontsize = 8, color = colourText)
+
 # Draw the filament axis where the opaque sphere does not hide it: above the north pole, and below the outline in the south.
 panel.plot([0, 0], [np.cos(elevation), lengthAxis * np.cos(elevation)], color = colourAxis, linewidth = 1.2, solid_capstyle = "butt", zorder = 3)
 panel.plot([0, 0], [-1, -lengthAxis * np.cos(elevation)], color = colourAxis, linewidth = 1.2, solid_capstyle = "butt", zorder = 3)
@@ -95,7 +110,7 @@ panel.text(.07, lengthAxis * np.cos(elevation), "filament axis", ha = "left", va
 
 panel.text(-1.1, 1.3, rf"$\mathbf{{{labelSample}}}$-$\mathbf{{scale}}$", ha = "left", va = "top", color = colourText)
 panel.text(-1.1, 1.13, rf"$\kappa_\mathrm{{j}} = {kappaJet:.1f}$", ha = "left", va = "top", fontsize = 8)
-panel.set_xlim(-1.1, 1.1)
+panel.set_xlim(-1.1, 1.3)
 panel.set_ylim(-lengthAxis * np.cos(elevation) - .02, lengthAxis * np.cos(elevation) + .02)
 panel.set_aspect("equal")
 panel.axis("off")
