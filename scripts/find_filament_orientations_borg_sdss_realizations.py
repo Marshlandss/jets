@@ -32,10 +32,11 @@ for labelSample in labelsSample:
     pathExcelMean               = DIR_OUTPUT / "catalogues" / f"catalogue_filament_{labelSample}_mean.xlsx"
     catalogueMean               = pd.read_excel(pathExcelMean)
     namesReference[labelSample] = loadJetSystemNames(pathExcelMean)
+    rightAscensions             = catalogueMean["right_ascension (deg)"].to_numpy() # in deg
+    declinations                = catalogueMean["declination (deg)"].to_numpy()     # in deg
     redshifts                   = loadRedshifts(DIR_INPUT / "catalogues" / SAMPLES[labelSample]["nameCatalogue"],
-                                                SAMPLES[labelSample]["namesColumn"], namesReference[labelSample])
-    positions[labelSample], linesOfSight[labelSample], widthsShift[labelSample] = positionsBox(
-        catalogueMean["right_ascension (deg)"].to_numpy(), catalogueMean["declination (deg)"].to_numpy(), redshifts)
+                                                SAMPLES[labelSample]["namesColumn"], rightAscensions, declinations)
+    positions[labelSample], linesOfSight[labelSample], widthsShift[labelSample] = positionsBox(rightAscensions, declinations, redshifts)
     axesDraws[labelSample]      = np.full((len(redshifts), BORG_NUMBER_OF_REALIZATIONS, FILAMENT_NUMBER_OF_DRAWS, 3), np.nan, dtype = np.float32)
 
 for i in range(BORG_NUMBER_OF_REALIZATIONS):

@@ -13,7 +13,7 @@ import pandas as pd
 from jets.config import FILAMENT_LAMBDA_MAX, FILAMENT_ANGLE_STEP, SAMPLES, SEED
 from jets.filament_orientation import (FilamentOrientationFinder, findFilamentOrientations, findFilamentOrientationsSecondMoment,
                                        loadVoxelIndicesList, positionsBox, writeFilamentOrientations, writeFilamentOrientationsSecondMoment)
-from jets.jet_utils import loadJetSystemNames, loadRedshifts
+from jets.jet_utils import loadRedshifts
 from jets.paths import DIR_INPUT, DIR_OUTPUT
 
 # Initialize settings.
@@ -36,10 +36,11 @@ for labelSample in labelsSample:
 
     # Place the hosts in the box, at their redshift-space positions; redshifts come from the sample's jet system catalogue.
     catalogue                            = pd.read_excel(pathExcel)
+    rightAscensions                      = catalogue["right_ascension (deg)"].to_numpy() # in deg
+    declinations                         = catalogue["declination (deg)"].to_numpy()     # in deg
     redshifts                            = loadRedshifts(DIR_INPUT / "catalogues" / SAMPLES[labelSample]["nameCatalogue"],
-                                                         SAMPLES[labelSample]["namesColumn"], loadJetSystemNames(pathExcel))
-    positions, linesOfSight, widthsShift = positionsBox(catalogue["right_ascension (deg)"].to_numpy(),
-                                                        catalogue["declination (deg)"].to_numpy(), redshifts)
+                                                         SAMPLES[labelSample]["namesColumn"], rightAscensions, declinations)
+    positions, linesOfSight, widthsShift = positionsBox(rightAscensions, declinations, redshifts)
 
     # Find the second-moment orientations and their localization errors.
     print(f"Finding filament orientations for sample '{labelSample}', method 's'...")
