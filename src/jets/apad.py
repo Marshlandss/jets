@@ -3,6 +3,11 @@ Martijn Oei & Ruby Yao, September 12026
 """
 # Imports: third-party
 import numpy as np
+import pandas as pd
+from scipy import stats
+# Imports: first-party
+from jets.filament_orientation import loadFilamentAxes
+from jets.jet_utils import loadPositionAnglesJet
 
 
 def convertCartesianToPositionAngles(axes, rightAscensions, declinations):
@@ -47,6 +52,70 @@ def calculateAPADs(positionAngles1, positionAngles2):
     """
     differences = np.abs(positionAngles1 - positionAngles2) % 180 # in deg
     return np.minimum(differences, 180 - differences)
+
+
+def loadAPADs(pathCatalogueFilament, pathCatalogueJet, method):
+    """
+    Calculate the APADs of the jet systems of the catalogue at 'pathCatalogueFilament', from its filament axes of method
+    'method' and from the jet position angles in the catalogue at 'pathCatalogueJet', and load which hosts are BCGs.
+
+    Parameters
+    ----------
+    pathCatalogueFilament : path to a sample's filament catalogue, with the column 'is_bcg' (from 'find_bcg_hosts.py')
+    pathCatalogueJet      : path to the jet position angle catalogue, as read by 'loadPositionAnglesJet'
+    method                : str; filament orientation method, as read by 'loadFilamentAxes'
+
+    Returns
+    -------
+    APADs   : array of shape (n,); in deg, in [0, 90]; in the order of the filament catalogue
+    areBCGs : array of shape (n,); bool
+    """
+    catalogue              = pd.read_excel(pathCatalogueFilament)
+    rightAscensions        = catalogue["right_ascension (deg)"].to_numpy() # in deg
+    declinations           = catalogue["declination (deg)"].to_numpy()     # in deg
+    axes                   = loadFilamentAxes(pathCatalogueFilament, method)
+    positionAnglesJet      = loadPositionAnglesJet(pathCatalogueJet, rightAscensions, declinations) # in deg
+    positionAnglesFilament = convertCartesianToPositionAngles(axes, rightAscensions, declinations)  # in deg
+    return calculateAPADs(positionAnglesJet, positionAnglesFilament), catalogue["is_bcg"].to_numpy(dtype = bool)
+
+
+def calculateScoreV(APADs):
+    """
+    Return V = -sqrt(2N) <cos 2 APAD>, the V-test statistic (Durand & Greenwood 11958) for the doubled APADs about 2 x 90 deg.
+    For uniformly distributed APADs, V is standard normal (asymptotically); an excess of jets perpendicular to their filaments
+    makes it positive.
+
+    Parameters
+    ----------
+    APADs : array of shape (n,); in deg
+
+    Returns
+    -------
+    float; V, in 1
+    """
+    return -np.sqrt(2 * len(APADs)) * np.mean(np.cos(np.radians(2 * APADs)))
+
+
+def testUniformityAPADs(APADs):
+    """
+    Test the null hypothesis that 'APADs' are uniformly distributed on [0, 90] deg, and return the p-values of four tests:
+    the V-test (one-sided, against an excess of perpendicular jets and filaments), the Kolmogorov--Smirnov test
+    (two-sided), the Cramer--von Mises test, and the binomial test of the number of APADs above 45 deg (two-sided).
+    The last three reproduce the p-values of the published Table 1 from its APADs.
+
+    Parameters
+    ----------
+    APADs : array of shape (n,); in deg, in [0, 90]
+
+    Returns
+    -------
+    dict; test name : p-value, in 1
+    """
+    distributionUniform = stats.uniform(0, 90)
+    return {"V-test"             : stats.norm.sf(calculateScoreV(APADs)),
+            "Kolmogorov-Smirnov" : stats.kstest(APADs, distributionUniform.cdf).pvalue,
+            "Cramer-von Mises"   : stats.cramervonmises(APADs, distributionUniform.cdf).pvalue,
+            "binomial"           : stats.binomtest(int(np.sum(APADs > 45)), len(APADs), .5).pvalue}
 
 
 class PADifferencesInferrer:

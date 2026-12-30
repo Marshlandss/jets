@@ -16,11 +16,8 @@ headroom above the tallest bar or band, for the notes.
 from matplotlib.ticker import MaxNLocator
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
 # Imports: first-party
-from jets.apad import calculateAPADs, convertCartesianToPositionAngles
-from jets.filament_orientation import loadFilamentAxes
-from jets.jet_utils import loadPositionAnglesJet
+from jets.apad import calculateScoreV, loadAPADs
 from jets.paths import DIR_OUTPUT
 
 
@@ -59,30 +56,21 @@ for labelSample in labelsSample:
     pathCatalogueFilament = DIR_OUTPUT / "catalogues" / f"catalogue_filament_{labelSample}_mean.xlsx"
     pathFigure            = DIR_OUTPUT / f"plot_apads_{labelSample}_{labelMethod}.pdf"
 
-    # Calculate the APADs.
-    catalogue              = pd.read_excel(pathCatalogueFilament)
-    rightAscensions        = catalogue["right_ascension (deg)"].to_numpy() # in deg
-    declinations           = catalogue["declination (deg)"].to_numpy()     # in deg
-    axes                   = loadFilamentAxes(pathCatalogueFilament, labelMethod)
-    positionAnglesJet      = loadPositionAnglesJet(pathCatalogueJet, rightAscensions, declinations) # in deg
-    positionAnglesFilament = convertCartesianToPositionAngles(axes, rightAscensions, declinations)  # in deg
-    APADs                  = calculateAPADs(positionAnglesJet, positionAnglesFilament)              # in deg
-
-    # BCG hosts are those of galaxy clusters of Wen & Han (12024), as flagged by 'find_bcg_hosts.py'.
-    areBCGs = catalogue["is_bcg"].to_numpy(dtype = bool)
-    subsets = {"" : np.ones_like(areBCGs), ": excl. BCGs" : ~areBCGs} # label suffix : jet systems included
+    # Calculate the APADs. BCG hosts are those of galaxy clusters of Wen & Han (12024), as flagged by 'find_bcg_hosts.py'.
+    APADs, areBCGs = loadAPADs(pathCatalogueFilament, pathCatalogueJet, labelMethod) # APADs: in deg
+    subsets        = {"" : np.ones_like(areBCGs), ": excl. BCGs" : ~areBCGs}         # label suffix : jet systems included
 
     # Plot one panel per subset.
     fig, panels = plt.subplots(1, 2, figsize = (widthFigure, heightFigure), sharey = True, layout = "constrained")
     heightMax = 0 # in 1
     for panel, (labelSubset, areIncluded) in zip(panels, subsets.items()):
-        APADsSubset        = APADs[areIncluded]                                                               # in deg
-        numberOfJetSystems = len(APADsSubset)                                                                 # in 1
-        counts, _          = np.histogram(APADsSubset, bins = binEdges)                                       # in 1
-        countExpected      = numberOfJetSystems * fractionPerBin                                              # in 1
-        countSD            = np.sqrt(numberOfJetSystems * fractionPerBin * (1 - fractionPerBin))              # in 1; binomial
-        scoreV             = -np.sqrt(2 * numberOfJetSystems) * np.mean(np.cos(np.radians(2 * APADsSubset))) # in 1
-        heightMax          = max(heightMax, np.max(counts), countExpected + countSD)                          # in 1
+        APADsSubset        = APADs[areIncluded]                                                  # in deg
+        numberOfJetSystems = len(APADsSubset)                                                    # in 1
+        counts, _          = np.histogram(APADsSubset, bins = binEdges)                          # in 1
+        countExpected      = numberOfJetSystems * fractionPerBin                                 # in 1
+        countSD            = np.sqrt(numberOfJetSystems * fractionPerBin * (1 - fractionPerBin)) # in 1; binomial
+        scoreV             = calculateScoreV(APADsSubset)                                        # in 1
+        heightMax          = max(heightMax, np.max(counts), countExpected + countSD)             # in 1
         print(f"{labelSample}{labelSubset}: N = {numberOfJetSystems}, counts = {counts.tolist()}, expected = {countExpected:.1f} "
               f"+- {countSD:.1f}, V = {scoreV:.2f}")
 
