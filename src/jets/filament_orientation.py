@@ -6,12 +6,15 @@ import ast
 import time
 # Imports: third-party
 from astropy import units as u
+from astropy.cosmology import FlatLambdaCDM
 import numpy as np
 import pandas as pd
 # Imports: first-party
-from jets.config import BORG_VOXEL_SIZE_MPC, DENSITY_MEAN_TODAY, FILAMENT_TOLERANCE_REL
+from jets.config import (BORG_BOX_SIZE_MPC_H, BORG_COORDINATES_MINIMUM, BORG_NUMBER_OF_VOXELS, BORG_VOXEL_SIZE_MPC, DENSITY_MEAN_TODAY,
+                         FILAMENT_NUMBER_OF_DRAWS, FILAMENT_RADIUS_CUTOUT, FILAMENT_TOLERANCE_REL, FILAMENT_WIDTH_WINDOW,
+                         HOST_VELOCITY_DISPERSION, OMEGA_MATTER)
 from jets.jet_utils import loadJetSystemNames
-from jets.sphere_utils import convertCartesianToSpherical, convertSphericalToCartesian, axisPrincipal
+from jets.sphere_utils import axialSeparationCartesian, axisPrincipal, convertCartesianToSpherical, convertSphericalToCartesian
 
 
 class FilamentOrientationFinder:
@@ -219,6 +222,179 @@ def findFilamentOrientations(FOF, densities, voxelIndicesList):
     return columnDensitiesAll, azimuthsBest, altitudesBest, columnDensitiesBest
 
 
+def offsetsCutout(radiusCutout):
+    """
+    Return the offsets of the voxel centres of a cutout of (2 'radiusCutout' + 1)^3 voxels from the centre of its central voxel.
+
+    Parameters
+    ----------
+    radiusCutout : int; half-width of the cutout, in voxel side lengths
+
+    Returns
+    -------
+    array of shape ((2 'radiusCutout' + 1)^3, 3); offsets (x, y, z), in voxel side lengths, in the order of 'cutout.ravel()'
+    for a cutout indexed [iz, iy, ix]
+    """
+    offsets    = np.arange(-radiusCutout, radiusCutout + 1)              # in voxel side lengths
+    zs, ys, xs = np.meshgrid(offsets, offsets, offsets, indexing = "ij") # matches the [iz, iy, ix] indexing
+    return np.stack([xs.ravel(), ys.ravel(), zs.ravel()], axis = 1).astype(float)
+
+
+def cutoutCube(densities, voxelIndices, radiusCutout):
+    """
+    Excise the (2 'radiusCutout' + 1)^3 voxels centred on 'voxelIndices' from 'densities'.
+    Unlike 'FilamentOrientationFinder.cutout', raise a ValueError if the cutout would extend beyond the cube.
+
+    Parameters
+    ----------
+    densities    : array of shape (Nz, Ny, Nx), indexed [iz, iy, ix]
+    voxelIndices : sequence of length 3; (x, y, z) indices of the central voxel, as in the Excel catalogues
+    radiusCutout : int; half-width of the cutout, in voxel side lengths
+
+    Returns
+    -------
+    array of shape (2 'radiusCutout' + 1,) * 3, indexed [iz, iy, ix]
+    """
+    ix, iy, iz = voxelIndices
+    r          = radiusCutout
+    for index, numberOfVoxels in zip((iz, iy, ix), densities.shape):
+        if index - r < 0 or index + r >= numberOfVoxels:
+            raise ValueError(f"The cutout around voxel {tuple(voxelIndices)} extends beyond the cube.")
+    return densities[iz - r : iz + r + 1, iy - r : iy + r + 1, ix - r : ix + r + 1]
+
+
+def positionsBox(rightAscensions, declinations, redshifts, velocityDispersion = HOST_VELOCITY_DISPERSION):
+    """
+    Place host galaxies in the BORG SDSS box at their redshift-space comoving positions, with the cosmology and box geometry
+    of Jasche et al. (12015) (their Appendix B for the Cartesian frame), and convert a line-of-sight peculiar velocity
+    dispersion into a comoving line-of-sight shift.
+
+    Parameters
+    ----------
+    rightAscensions    : array of shape (n,); in deg
+    declinations       : array of shape (n,); in deg
+    redshifts          : array of shape (n,); in 1
+    velocityDispersion : float; line-of-sight peculiar velocity dispersion, in km/s
+
+    Returns
+    -------
+    positions    : array of shape (n, 3); (x, y, z) in voxel coordinates, in which voxel (ix, iy, iz) has its centre at
+                   (ix, iy, iz), so that np.floor(positions + .5) gives the catalogues' 'voxel_index_d (x,y,z)'
+    linesOfSight : array of shape (n, 3); Cartesian unit vectors (x, y, z), pointing away from the observer
+    widthsShift  : array of shape (n,); comoving line-of-sight shift (1 + z) v / H(z) for v = 'velocityDispersion',
+                   in voxel side lengths
+    """
+    redshifts    = np.asarray(redshifts, dtype = float)
+    cosmology    = FlatLambdaCDM(H0 = 100., Om0 = OMEGA_MATTER)                               # distances in Mpc/h
+    sizeVoxel    = BORG_BOX_SIZE_MPC_H / BORG_NUMBER_OF_VOXELS                                  # in Mpc/h
+    linesOfSight = np.stack(convertSphericalToCartesian(rightAscensions, declinations), axis = 1)
+    distances    = cosmology.comoving_distance(redshifts).value                                 # in Mpc/h
+    positions    = (distances[ : , None] * linesOfSight - np.array(BORG_COORDINATES_MINIMUM)) / sizeVoxel - .5 # in voxel side lengths
+    widthsShift  = velocityDispersion * (1 + redshifts) / (100. * cosmology.efunc(redshifts)) / sizeVoxel     # in voxel side lengths
+    return positions, linesOfSight, widthsShift
+
+
+def axisSecondMoment(densities, positionHost, widthWindow = FILAMENT_WIDTH_WINDOW, radiusCutout = FILAMENT_RADIUS_CUTOUT):
+    """
+    Estimate the axis of the filament around 'positionHost' as the principal axis of the density-weighted second-moment
+    tensor of the voxel centres about their weighted centre of mass, C = sum w rho (r - rBar)(r - rBar)^T, where r is the
+    offset of a voxel centre from the host, w = exp(-|r|^2 / (2 'widthWindow'^2)) an isotropic Gaussian window centred
+    on the host, and rBar = sum w rho r / sum w rho. Centring on rBar rather than on the host keeps a lopsided mass
+    distribution within the window (e.g. a filament spine beside the host) from pulling the axis towards it.
+
+    Parameters
+    ----------
+    densities    : array of shape (N, N, N), indexed [iz, iy, ix]; mass density in units of the present-day cosmic mean
+    positionHost : array of shape (3,); host position (x, y, z) in voxel coordinates, as returned by 'positionsBox'
+    widthWindow  : float; standard deviation of the Gaussian window, in voxel side lengths
+    radiusCutout : int; half-width of the cutout around the host voxel, in voxel side lengths
+
+    Returns
+    -------
+    axis        : array of shape (3,); Cartesian unit vector (x, y, z) with a non-negative z-component
+    eigenvalues : array of shape (3,); eigenvalues of C in ascending order, in voxel side lengths squared (times the summed weight)
+    """
+    voxelIndices = np.floor(positionHost + .5).astype(int)                     # (x, y, z) of the host voxel
+    offsets      = offsetsCutout(radiusCutout) + (voxelIndices - positionHost) # in voxel side lengths; from the host
+    weights      = (cutoutCube(densities, voxelIndices, radiusCutout).ravel()
+                    * np.exp(-np.sum(np.square(offsets), axis = 1) / (2 * widthWindow ** 2))) # in 1
+    centreOfMass = weights @ offsets / np.sum(weights)                         # in voxel side lengths
+    return axisPrincipal(offsets - centreOfMass, weights)
+
+
+def axesSecondMomentDraws(densities, positionHost, lineOfSight, widthShift, RNG, numberOfDraws = FILAMENT_NUMBER_OF_DRAWS,
+                          radiusCutout = FILAMENT_RADIUS_CUTOUT):
+    """
+    Sample how the host's line-of-sight position uncertainty affects its filament axis: shift the host along 'lineOfSight'
+    by Gaussian draws of standard deviation 'widthShift', and estimate the axis of each draw with 'axisSecondMoment'.
+    A draw whose cutout would extend beyond the cube is drawn again, so that near a box face the shifts follow a truncated
+    Gaussian. The draws serve to estimate the localization error only: averaging them into an axis would tilt it towards
+    the line of sight, as structures elongated along the line of sight stay in the window for more draws.
+
+    Parameters
+    ----------
+    densities     : array of shape (N, N, N), indexed [iz, iy, ix]; mass density in units of the present-day cosmic mean
+    positionHost  : array of shape (3,); host position (x, y, z) in voxel coordinates, as returned by 'positionsBox'
+    lineOfSight   : array of shape (3,); Cartesian unit vector (x, y, z)
+    widthShift    : float; standard deviation of the line-of-sight shift, in voxel side lengths
+    RNG           : numpy.random.Generator
+    numberOfDraws : int; number of draws
+    radiusCutout  : int; half-width of the cutout around the host voxel, in voxel side lengths
+
+    Returns
+    -------
+    axesDraws : array of shape ('numberOfDraws', 3); Cartesian unit vectors (x, y, z), the axis of each draw
+    """
+    numberOfVoxels = np.array(densities.shape[ : : -1]) # (Nx, Ny, Nz), matching (x, y, z) voxel indices
+    axesDraws      = np.full((numberOfDraws, 3), np.nan)
+    for indexDraw in range(numberOfDraws):
+        while True:
+            position     = positionHost + RNG.normal(scale = widthShift) * lineOfSight # in voxel side lengths
+            voxelIndices = np.floor(position + .5).astype(int)
+            if np.all(voxelIndices - radiusCutout >= 0) and np.all(voxelIndices + radiusCutout < numberOfVoxels):
+                break
+        axesDraws[indexDraw], _ = axisSecondMoment(densities, position, radiusCutout = radiusCutout)
+    return axesDraws
+
+
+def findFilamentOrientationsSecondMoment(densities, positions, linesOfSight, widthsShift, RNG, numberOfDraws = FILAMENT_NUMBER_OF_DRAWS):
+    """
+    Find the filament orientation around every host with 'axisSecondMoment', at the host's redshift-space position, and
+    estimate the host localization error from line-of-sight shifts with 'axesSecondMomentDraws'.
+
+    Parameters
+    ----------
+    densities     : array of shape (N, N, N), indexed [iz, iy, ix]; mass density in units of the present-day cosmic mean,
+                    e.g. the BORG SDSS posterior mean cube or a single realization
+    positions     : array of shape (numberOfJetSystems, 3); host positions, as returned by 'positionsBox'
+    linesOfSight  : array of shape (numberOfJetSystems, 3); as returned by 'positionsBox'
+    widthsShift   : array of shape (numberOfJetSystems,); as returned by 'positionsBox', in voxel side lengths
+    RNG           : numpy.random.Generator
+    numberOfDraws : int; peculiar velocity draws per host
+
+    Returns
+    -------
+    axes               : array of shape (numberOfJetSystems, 3); Cartesian unit vectors with a non-negative z-component,
+                         at the redshift-space host positions
+    axesDraws          : array of shape (numberOfJetSystems, 'numberOfDraws', 3); the axis of each line-of-sight draw
+    eigenvalues        : array of shape (numberOfJetSystems, 3); eigenvalues of the second-moment tensor at the
+                         redshift-space host position, ascending, normalized to unit sum (in 1); a line-like mass
+                         distribution has one dominant eigenvalue
+    errorsLocalization : array of shape (numberOfJetSystems,); median angle between the draws' axes and 'axes', in deg
+    """
+    numberOfJetSystems = len(positions) # in 1
+    axes               = np.full((numberOfJetSystems, 3), np.nan)
+    axesDraws          = np.full((numberOfJetSystems, numberOfDraws, 3), np.nan)
+    eigenvalues        = np.full((numberOfJetSystems, 3), np.nan)
+    for indexJetSystem in range(numberOfJetSystems):
+        axes[indexJetSystem], eigenvaluesHost = axisSecondMoment(densities, positions[indexJetSystem])
+        eigenvalues[indexJetSystem]           = eigenvaluesHost / np.sum(eigenvaluesHost)
+        axesDraws[indexJetSystem]             = axesSecondMomentDraws(densities, positions[indexJetSystem], linesOfSight[indexJetSystem],
+                                                                      widthsShift[indexJetSystem], RNG, numberOfDraws)
+    errorsLocalization = np.median(axialSeparationCartesian(axesDraws, axes[ : , None]), axis = 1) # in deg
+    return axes, axesDraws, eigenvalues, errorsLocalization
+
+
 def writeFilamentOrientations(pathExcel, azimuthsBest, altitudesBest, columnDensitiesBest, method):
     """
     Add best filament orientations to the jet system catalogue at 'pathExcel'.
@@ -229,6 +405,27 @@ def writeFilamentOrientations(pathExcel, azimuthsBest, altitudesBest, columnDens
     dataFrame[f"best_angle_{method} (az,alt)(deg)"]     = [f"[{az:.3f}, {alt:.3f}]" for az, alt in zip(azimuthsBest, altitudesBest)]
     dataFrame[f"cartesian_best_angle_{method} (x,y,z)"] = [f"[{x:.5f}, {y:.5f}, {z:.5f}]" for x, y, z in zip(xs, ys, zs)]
     dataFrame[f"column_density_{method} (g/m^2)"]       = np.round(columnDensitiesBest, 3)
+    dataFrame.to_excel(pathExcel, index = False)
+
+
+def writeFilamentOrientationsSecondMoment(pathExcel, axes, eigenvalues, errorsLocalization):
+    """
+    Add second-moment filament orientations, labelled "s", to the jet system catalogue at 'pathExcel', next to the column
+    density ones ("d" and "a"). 'loadFilamentAxes(pathExcel, "s")' reads them back.
+
+    Parameters
+    ----------
+    pathExcel          : path to an Excel catalogue listing the jet systems in the order of the other arguments
+    axes               : array of shape (numberOfJetSystems, 3); Cartesian unit vectors
+    eigenvalues        : array of shape (numberOfJetSystems, 3); normalized eigenvalues, in 1
+    errorsLocalization : array of shape (numberOfJetSystems,); in deg
+    """
+    azimuths, altitudes = convertCartesianToSpherical(axes[ : , 0], axes[ : , 1], axes[ : , 2])
+    dataFrame           = pd.read_excel(pathExcel)
+    dataFrame["best_angle_s (az,alt)(deg)"]     = [f"[{az:.3f}, {alt:.3f}]" for az, alt in zip(azimuths, altitudes)]
+    dataFrame["cartesian_best_angle_s (x,y,z)"] = [f"[{x:.5f}, {y:.5f}, {z:.5f}]" for x, y, z in axes]
+    dataFrame["eigenvalues_s (1)"]              = [f"[{a:.5f}, {b:.5f}, {c:.5f}]" for a, b, c in eigenvalues]
+    dataFrame["localization_error_s (deg)"]     = np.round(errorsLocalization, 3)
     dataFrame.to_excel(pathExcel, index = False)
 
 

@@ -2,6 +2,7 @@
 import os
 # Imports: third-party
 from astropy.coordinates import SkyCoord
+from astropy.io import fits
 import numpy as np
 import pandas as pd
 
@@ -78,7 +79,7 @@ def check_if_file_exists_in_correct_location(adjustment_status, a_loc, sa_loc, m
     return False
 
 
-def defineJetSystemNames(rightAscensions, declinations):
+def defineJetSystemNames(rightAscensions, declinations, areUnique = True):
     """
     Designate jet systems by their host galaxy coordinates, in the format 'JHHMMSS+DDMMSS', rounded to whole seconds.
 
@@ -92,18 +93,55 @@ def defineJetSystemNames(rightAscensions, declinations):
         Right ascensions of the host galaxies; in deg.
     declinations : array_like
         Declinations of the host galaxies; in deg.
+    areUnique : bool
+        If True, raise a ValueError if two jet systems receive the same designation. Set to False to designate the rows
+        of a catalogue that may list a galaxy more than once, e.g. to look rows up by designation.
 
     Returns
     -------
     np.ndarray of str
-        Designations, one per jet system. Raises a ValueError if two jet systems receive the same designation.
+        Designations, one per jet system.
     """
     coordinates = SkyCoord(rightAscensions, declinations, unit = "deg")
     names       = np.char.add(np.char.add("J", coordinates.ra.to_string(unit = "hourangle", sep = "", precision = 0, pad = True)),
                               coordinates.dec.to_string(sep = "", precision = 0, pad = True, alwayssign = True))
-    if len(set(names)) < len(names):
+    if areUnique and len(set(names)) < len(names):
         raise ValueError("Two jet systems share a designation.")
     return names
+
+
+def loadRedshifts(pathCatalogue, namesColumn, namesReference):
+    """
+    Look up the host galaxy redshift of each jet system in 'namesReference' in the jet system catalogue at 'pathCatalogue',
+    by designation (see 'defineJetSystemNames'). Only the three columns needed are read, so that a large catalogue
+    (e.g. 'agn-v1.1.fits', 2.2 GB) need not fit in memory.
+
+    Parameters
+    ----------
+    pathCatalogue  : path to a FITS table
+    namesColumn    : dict; column names, with keys "rightAscension", "declination" and "redshift", as in 'SAMPLES' in 'config.py'
+    namesReference : array of shape (n,); designations to look up, e.g. as returned by 'loadJetSystemNames'
+
+    Returns
+    -------
+    array of shape (n,); redshifts, in 1. Raises a ValueError if a designation is missing from the catalogue,
+    or if catalogue rows sharing a designation list different redshifts.
+    """
+    with fits.open(pathCatalogue, memmap = True) as listHDU:
+        table           = listHDU[1].data
+        rightAscensions = np.array(table[namesColumn["rightAscension"]], dtype = float) # in deg
+        declinations    = np.array(table[namesColumn["declination"]],    dtype = float) # in deg
+        redshifts       = np.array(table[namesColumn["redshift"]],       dtype = float) # in 1
+    redshiftsByName = {}
+    for name, redshift in zip(defineJetSystemNames(rightAscensions, declinations, areUnique = False), redshifts):
+        redshiftsByName.setdefault(name, set()).add(redshift)
+
+    namesMissing   = [name for name in namesReference if name not in redshiftsByName]
+    namesAmbiguous = [name for name in namesReference if len(redshiftsByName.get(name, ())) > 1]
+    if namesMissing or namesAmbiguous:
+        raise ValueError(f"'{os.path.basename(pathCatalogue)}': {len(namesMissing)} designations missing (e.g. {namesMissing[ : 3]}), "
+                         f"{len(namesAmbiguous)} with different redshifts (e.g. {namesAmbiguous[ : 3]}).")
+    return np.array([next(iter(redshiftsByName[name])) for name in namesReference])
 
 
 def saveJetSystemNames(pathExcel):
