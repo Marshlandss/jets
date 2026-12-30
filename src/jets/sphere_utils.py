@@ -1,5 +1,6 @@
 # Imports: third-party
 from numpy.polynomial import Legendre
+from scipy.optimize import brentq
 import numpy as np
 
 
@@ -201,3 +202,26 @@ def polynomialLegendreMeanSample(angles, degree = 2):
     # NumPy can linearly rescale x before evaluating, but only when asked to through optional arguments; here, x is used unchanged.
     polynomialLegendre = Legendre.basis(degree)
     return np.mean(polynomialLegendre(np.cos(angles)))
+
+
+def sampleAnglesFisher(angleMedian, numberOfSamples, RNG):
+    """
+    Draw angles between axes and their mean axis for a Fisher (von Mises-Fisher) distribution on the unit sphere, the analogue
+    of an isotropic Gaussian, with its concentration set so that the median angle is 'angleMedian'.
+    The angle a has P(a' < a) = (exp(kappa) - exp(kappa cos a)) / (2 sinh kappa), so the median solves
+    kappa (1 - cos(angleMedian)) = ln 2 - ln(1 + exp(-2 kappa)); inverting the cumulative distribution gives
+    cos a = 1 + ln(u + (1 - u) exp(-2 kappa)) / kappa for u ~ Uniform(0, 1).
+
+    Parameters
+    ----------
+    angleMedian     : float; median angle, in rad; in (0, pi / 2)
+    numberOfSamples : int; number of angles, in 1
+    RNG             : np.random.Generator
+
+    Returns
+    -------
+    angles : array of shape (numberOfSamples,); angles, in rad, in [0, pi]
+    """
+    kappa    = brentq(lambda kappa: kappa * (1 - np.cos(angleMedian)) - np.log(2) + np.log1p(np.exp(-2 * kappa)), 1e-6, 1e6) # in 1
+    uniforms = RNG.uniform(size = numberOfSamples)                                                                          # in 1
+    return np.arccos(np.clip(1 + np.log(uniforms + (1 - uniforms) * np.exp(-2 * kappa)) / kappa, -1, 1))

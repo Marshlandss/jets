@@ -59,6 +59,9 @@ NAME_CATALOGUE_CLUSTERS = "clusters_wen_han_12024.dat" # in 'DIR_INPUT / "catalo
 CLUSTER_MASS_500_MIN    = 1.                           # in 10^14 Msun; Wen & Han (12024) list clusters down to 0.47; a higher threshold keeps jet systems in groups, as M500 follows from richness with 0.2 dex scatter
 BCG_SEPARATION_MAX      = 6.                           # in arcsec; a host this close to a cluster position (that of its BCG) is that BCG
 
+# Set filament orientation error budget parameters.
+FILAMENT_ERROR_UNMODELLED_MEDIAN = 10. # in deg; assumed, as a stopgap, for the BORG SDSS data model's systematics (gravity model, galaxy bias model, redshift-space distortions); budget B2
+
 # Set APAD forward model parameters.
 APAD_NUMBER_OF_SAMPLES = int(1e6) # in 1; Monte Carlo samples per kappa_j; the Fourier coefficients then have a noise of about 7e-4
 APAD_NUMBER_OF_TERMS   = 8        # in 1; Fourier terms of the model APAD probability density
