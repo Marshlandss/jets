@@ -1,56 +1,38 @@
 """
-Measure the distribution of the filament orientation error: BORG SDSS statistical error and host galaxy localization error taken together.
+Measure the filament orientation error from host galaxy localization and the BORG SDSS posterior taken together, for the
+second-moment estimator (method "s").
 
-For each jet system, the 'measured filament axis' is the one found in the BORG SDSS posterior mean density cube with one of the host galaxy localization methods.
-The plausible true axes are those found in the posterior realizations, with both localization methods.
-This script calculates and saves the angles between the latter and the former.
-Those angles form the error distribution that the inference of the jet Watson concentration parameter κ marginalizes over.
-The reference axis is the axis that the inference actually uses, rather than the realizations' own principal axis,
-because the quantity of interest is how far the true axis may be from the axis used in the APAD data.
+For each jet system, the 'measured filament axis' is the one found in the BORG SDSS posterior mean density cube at the
+host's redshift-space position ('best_angle_s'). The plausible true axes are those found in the posterior realizations
+at the host positions drawn from its line-of-sight peculiar velocity distribution
+('find_filament_orientations_borg_sdss_realizations.py'). This script saves the angles between the latter and the former,
+for every realization and draw: the error distribution that the inference of the jet Watson concentration kappa_j
+marginalizes over. The reference axis is the one that the APADs use, rather than the realizations' own principal axis,
+because the quantity of interest is how far the true axis may be from the axis used in the APADs.
 """
 # Imports: third-party
 import numpy as np
 # Imports: first-party
-from jets.config import BORG_INDEX_REALIZATION_START, BORG_INDEX_REALIZATION_STEP, BORG_NUMBER_OF_REALIZATIONS
-from jets.filament_orientation import loadFilamentAxes, loadFilamentAxesRealizations, loadVoxelIndicesList
-from jets.jet_utils import loadJetSystemNames
+from jets.filament_orientation import loadFilamentAxes
 from jets.paths import DIR_OUTPUT
+from jets.sphere_utils import axialSeparationCartesian
 
 # Initialize settings.
-labelSample       = "Mpc"
-labelsMethod      = ("d", "a") # "d": direct method, "a": adjusted method
-pathCatalogueMean = DIR_OUTPUT / "catalogues" / f"catalogue_filament_{labelSample}_mean.xlsx"
-pathErrors        = DIR_OUTPUT / f"filament_orientation_errors_localization_posterior_{labelSample}.npy"
+labelsSample = ("Mpc", "kpc")
+labelMethod  = "s" # filament orientation estimator
 
-# Load the axes found in the posterior mean density cube; shape (numberOfJetSystems, numberOfMethods, 3).
-axesMean           = np.stack([loadFilamentAxes(pathCatalogueMean, labelMethod) for labelMethod in labelsMethod], axis = 1)
-numberOfJetSystems = axesMean.shape[0] # in 1
-namesMean          = loadJetSystemNames(pathCatalogueMean)
+for labelSample in labelsSample:
+    # Load the mean cube axes, of shape (numberOfJetSystems, 3), and the realization draw axes, of shape
+    # (numberOfJetSystems, numberOfRealizations, numberOfDraws, 3), both in the order of the mean cube catalogue.
+    axesMean  = loadFilamentAxes(DIR_OUTPUT / "catalogues" / f"catalogue_filament_{labelSample}_mean.xlsx", labelMethod)
+    axesDraws = np.load(DIR_OUTPUT / f"filament_axes_draws_{labelSample}_realizations_{labelMethod}.npy").astype(float)
+    if axesDraws.shape[0] != axesMean.shape[0]:
+        raise ValueError(f"{labelSample}: the realization draws list {axesDraws.shape[0]} jet systems, the mean cube catalogue {axesMean.shape[0]}.")
 
-# Load the axes found in the posterior realizations; shape (numberOfJetSystems, numberOfRealizations, numberOfMethods, 3).
-pathsCatalogueRealization = [DIR_OUTPUT / "catalogues" / f"catalogue_filament_{labelSample}_{BORG_INDEX_REALIZATION_START + i * BORG_INDEX_REALIZATION_STEP}.xlsx"
-                             for i in range(BORG_NUMBER_OF_REALIZATIONS)]
-axesRealizations          = loadFilamentAxesRealizations(pathsCatalogueRealization, labelsMethod, namesMean)
-
-
-# Calculate the angles between the realization axes and the mean cube axes, for both choices of reference method.
-# Shape (numberOfJetSystems, numberOfRealizations, numberOfMethods, numberOfMethods), indexed
-# [jet system, realization, localization method of the realization axis, localization method of the reference axis].
-# Calculate dot products, which, for unit vectors, yields the cosine of the angle between them.
-cosines       = np.abs(np.einsum("srmi,sni->srmn", axesRealizations, axesMean)) # in 1; absolute, as axes are undirected
-# Calculate angles between axes.
-errorsAngular = np.degrees(np.arccos(np.clip(cosines, 0, 1)))                   # in deg
-np.save(pathErrors, errorsAngular)
-print(f"Saved filament orientation errors to '{pathErrors}'.")
-
-
-# Collect statistics on how methodological variation in host galaxy localization affects BORG SDSS mean cube filament axes.
-# How often do the two methods select the same host galaxy voxel?
-# What is the distribution of the angle between the axes that they lead to?
-voxelIndices  = np.stack([np.array(loadVoxelIndicesList(pathCatalogueMean, labelMethod)) for labelMethod in labelsMethod], axis = 1)
-areSameVoxel  = np.all(voxelIndices[ : , 0] == voxelIndices[ : , 1], axis = 1)
-anglesMethods = np.degrees(np.arccos(np.clip(np.abs(np.einsum("si,si->s", axesMean[ : , 0], axesMean[ : , 1])), 0, 1))) # in deg
-print(f"\nHost galaxy localization, mean cube: the two methods share a voxel for {np.sum(areSameVoxel)} of "
-      f"{numberOfJetSystems} jet systems; their axes differ by {np.median(anglesMethods):.2f} deg (median), "
-      f"{np.percentile(anglesMethods, 10):.2f} deg (10th percentile), "
-      f"{np.percentile(anglesMethods, 90):.2f} deg (90th percentile).")
+    # Calculate the angles between the draw axes and the mean cube axes; shape (numberOfJetSystems, numberOfRealizations, numberOfDraws).
+    errorsAngular = axialSeparationCartesian(axesDraws, axesMean[ : , None, None, : ]) # in deg
+    pathErrors    = DIR_OUTPUT / f"filament_orientation_errors_localization_posterior_{labelSample}_{labelMethod}.npy"
+    np.save(pathErrors, errorsAngular.astype(np.float32))
+    print(f"{labelSample}: {errorsAngular.shape[0]} jet systems x {errorsAngular.shape[1]} realizations x {errorsAngular.shape[2]} draws; "
+          f"error {np.median(errorsAngular):.2f} deg (median), {np.percentile(errorsAngular, 16):.2f} to {np.percentile(errorsAngular, 84):.2f} deg "
+          f"(16th to 84th percentile). Saved to '{pathErrors}'.")
