@@ -8,6 +8,7 @@ from scipy import stats
 # Imports: first-party
 from jets.filament_orientation import loadFilamentAxes
 from jets.jet_utils import loadPositionAnglesJet
+from jets.watson import sampleZsWatson
 
 
 def convertCartesianToPositionAngles(axes, rightAscensions, declinations):
@@ -118,40 +119,168 @@ def testUniformityAPADs(APADs):
             "binomial"           : stats.binomtest(int(np.sum(APADs > 45)), len(APADs), .5).pvalue}
 
 
-class PADifferencesInferrer:
+def calculatePositionAnglesModel(Zs, azimuths, XsFilamentTrue):
     """
+    Return position angles in the forward model of the APADs (Eqs. 7 and 8 of the paper, Fig. 9).
+
+    A unit vector starts as [X, 0, Z], with X = sqrt(1 - Z^2) >= 0, in the frame in which the true filament axis is the
+    z-axis. Rotating about the y-axis takes the true filament axis to [X_f,r, 0, Z_f,r], with Z_f,r = sqrt(1 - X_f,r^2) > 0;
+    rotating about the true filament axis by the azimuth then gives the vector. The observer looks along -x, so that the
+    (y, z)-plane is the sky, with north along z; the true filament axis has position angle 0.
+
+    Parameters
+    ----------
+    Zs             : array of shape (n,); cosines of the angles between the vectors and the true filament axis, in 1
+    azimuths       : array of shape (n,); about the true filament axis, in rad
+    XsFilamentTrue : array of shape (n,); X_f,r, in 1, in [-1, 1]
+
+    Returns
+    -------
+    array of shape (n,); position angles, in deg, in [-90, 90]
     """
-    def __init__(self, numberOfSamples):
-        """
-        """
-        self.numberOfSamples = numberOfSamples
+    Xs             = np.sqrt(np.clip(1 - np.square(Zs), 0, None)) # in 1
+    ZsFilamentTrue = np.sqrt(1 - np.square(XsFilamentTrue))       # in 1
+    with np.errstate(divide = "ignore"):
+        return np.degrees(np.arctan(Xs * np.sin(azimuths) / (Zs * ZsFilamentTrue - Xs * XsFilamentTrue * np.cos(azimuths))))
 
 
-    def samplePAsDeltaAbs(self, kappaJ = 0, kappaF = np.inf, distributionJ = "Watson", distributionF = "Watson"):
-        """
-        """
-        print("kappaJ = ", kappaJ, "kappaF = ", kappaF)
-        if (distributionJ == "Watson"):
-            self.ZsJ = self.sampleZsWatson(kappaJ)
+def drawVariablesModel(anglesErrorFilament, RNG, numberOfSamples):
+    """
+    Draw the random variables of the forward model of the APADs (Sect. 3.5.1 of the paper) that do not depend on the jet
+    concentration kappa_j: the jets' quantiles of Z_j and azimuths Phi_j, the true filament axes' X_f,r, and the measured
+    filament position angles phi_f (Eq. 8). Reusing them for every kappa_j (common random numbers) makes the model APADs,
+    and the likelihood, change smoothly with kappa_j.
+
+    Parameters
+    ----------
+    anglesErrorFilament : array of shape (m,); filament orientation errors (angles between the measured and true filament
+                          axes), in deg, in [0, 90]; resampled with replacement. A single 0 means no error.
+    RNG                 : numpy random number generator
+    numberOfSamples     : int; number of Monte Carlo samples
+
+    Returns
+    -------
+    dict of arrays of shape ('numberOfSamples',): "quantilesJet" (in 1), "azimuthsJet" (Phi_j, in rad),
+    "XsFilamentTrue" (X_f,r, in 1) and "positionAnglesFilament" (phi_f, in deg)
+    """
+    XsFilamentTrue         = RNG.uniform(-1, 1, size = numberOfSamples)                                  # in 1
+    ZsFilament             = np.cos(np.radians(RNG.choice(anglesErrorFilament, size = numberOfSamples))) # in 1; Z_f
+    azimuthsFilament       = RNG.uniform(0, 2 * np.pi, size = numberOfSamples)                           # in rad; Phi_f
+    positionAnglesFilament = calculatePositionAnglesModel(ZsFilament, azimuthsFilament, XsFilamentTrue)  # in deg
+    return {"quantilesJet"           : RNG.uniform(size = numberOfSamples),
+            "azimuthsJet"            : RNG.uniform(0, 2 * np.pi, size = numberOfSamples),
+            "XsFilamentTrue"         : XsFilamentTrue,
+            "positionAnglesFilament" : positionAnglesFilament}
+
+
+def sampleAPADsModel(kappaJet, variables):
+    """
+    Sample APADs (Eq. 9 of the paper) for jet axes that follow a Watson distribution of concentration 'kappaJet' about
+    isotropically distributed true filament axes, with measured filament axes as drawn in 'variables'.
+
+    Parameters
+    ----------
+    kappaJet  : float; concentration of the jet axes about the true filament axes, in 1
+    variables : dict; as returned by 'drawVariablesModel'
+
+    Returns
+    -------
+    array of shape ('numberOfSamples',); APADs, in deg, in [0, 90]
+    """
+    ZsJet             = sampleZsWatson(kappaJet, variables["quantilesJet"])                                        # in 1
+    positionAnglesJet = calculatePositionAnglesModel(ZsJet, variables["azimuthsJet"], variables["XsFilamentTrue"]) # in deg; Eq. 7
+    return calculateAPADs(positionAnglesJet, variables["positionAnglesFilament"])
+
+
+def calculateCoefficientsFourier(APADs, numberOfTerms):
+    """
+    Return the Fourier coefficients c_n = <cos 2n APAD>, n = 1, ..., 'numberOfTerms', of a sample of APADs. The APAD
+    probability density on [0, 90] deg is (1 + 2 sum_n c_n cos 2n APAD) / 90, in deg^-1. For uniformly distributed APADs,
+    all c_n vanish; V = -sqrt(2N) c_1.
+
+    Parameters
+    ----------
+    APADs         : array of shape (n,); in deg
+    numberOfTerms : int
+
+    Returns
+    -------
+    array of shape ('numberOfTerms',); in 1
+    """
+    return np.array([np.mean(np.cos(np.radians(2 * order * APADs))) for order in range(1, numberOfTerms + 1)])
+
+
+def calculatePDsAPADs(APADs, coefficients):
+    """
+    Return the probability densities at 'APADs' of the APAD distributions with Fourier coefficients 'coefficients' (see
+    'calculateCoefficientsFourier'), truncated after the last coefficient.
+
+    Parameters
+    ----------
+    APADs        : array of shape (n,); in deg
+    coefficients : array of shape (numberOfTerms,), or (k, numberOfTerms) for k distributions; in 1
+
+    Returns
+    -------
+    array of shape (n,), or (n, k); in deg^-1
+    """
+    orders = np.arange(1, np.shape(coefficients)[-1] + 1) # in 1
+    return (1 + 2 * np.cos(np.radians(2 * np.outer(APADs, orders))) @ np.transpose(coefficients)) / 90
+
+
+def calculateLogLikelihoodsKappaJet(APADs, coefficientsModel):
+    """
+    Return the log-likelihoods of the observed 'APADs' under each model of 'coefficientsModel', with one row of Fourier
+    coefficients per kappa_j. A model whose truncated density is not positive at every observed APAD gets -inf.
+
+    Parameters
+    ----------
+    APADs             : array of shape (n,); in deg
+    coefficientsModel : array of shape (k, numberOfTerms); in 1
+
+    Returns
+    -------
+    array of shape (k,); in 1
+    """
+    PDs = calculatePDsAPADs(APADs, coefficientsModel) # in deg^-1
+    with np.errstate(divide = "ignore", invalid = "ignore"):
+        return np.where(np.all(PDs > 0, axis = 0), np.sum(np.log(PDs), axis = 0), -np.inf)
+
+
+def summarizeLikelihoodKappaJet(kappasJet, logLikelihoods):
+    """
+    Summarize log-likelihoods of kappa_j on a grid: the maximum likelihood estimate, the 68% likelihood interval (where the
+    log-likelihood lies within 1/2 of its maximum, linearly interpolated between grid points), and the signed significance
+    of kappa_j != 0, sign(kappa_j,MLE) sqrt(2 [ln L_max - ln L(0)]).
+
+    Parameters
+    ----------
+    kappasJet      : array of shape (k,); increasing grid of kappa_j, in 1, containing 0
+    logLikelihoods : array of shape (k,); in 1
+
+    Returns
+    -------
+    kappaMLE     : float; in 1
+    kappaLower   : float; lower bound of the 68% interval, in 1; NaN if the interval reaches the grid's lower edge
+    kappaUpper   : float; upper bound of the 68% interval, in 1; NaN if the interval reaches the grid's upper edge
+    significance : float; in sigma
+    """
+    indexZero = int(np.argmin(np.abs(kappasJet)))
+    if kappasJet[indexZero] != 0:
+        raise ValueError("'kappasJet' must contain 0.")
+    indexMax  = int(np.argmax(logLikelihoods))
+    threshold = logLikelihoods[indexMax] - .5 # in 1
+    bounds    = []
+    for step in (-1, 1):
+        # Walk from the maximum outwards to the last grid point inside the interval.
+        index = indexMax
+        while 0 <= index + step < len(kappasJet) and logLikelihoods[index + step] >= threshold:
+            index += step
+        if not 0 <= index + step < len(kappasJet):
+            bounds.append(np.nan)
         else:
-            print("Only the Watson distribution has been implemented.")
-        if (distributionF == "Watson"):
-            self.ZsF = self.sampleZsWatson(kappaF)
-        else:
-            print("Only the Watson distribution has been implemented.")
-
-        # This function only works correctly if 'Xfs' is shared among the jets and filaments.
-        self.Xfs         = np.random.uniform(-1, 1, self.numberOfSamples)
-        Zfs              = np.sqrt(1 - np.square(self.Xfs))
-
-        self.PhisJ       = np.random.uniform(0, 2 * np.pi, self.numberOfSamples)
-        self.PhisF       = np.random.uniform(0, 2 * np.pi, self.numberOfSamples)
-        XsJ              = np.sqrt(1 - np.square(self.ZsJ))
-        XsF              = np.sqrt(1 - np.square(self.ZsF))
-        tanPAsJ          = XsJ * np.sin(self.PhisJ) / (self.ZsJ * Zfs - XsJ * self.Xfs * np.cos(self.PhisJ))
-        tanPAsF          = XsF * np.sin(self.PhisF) / (self.ZsF * Zfs - XsF * self.Xfs * np.cos(self.PhisF))
-        self.PAsJ        = np.degrees(np.arctan(tanPAsJ))
-        self.PAsF        = np.degrees(np.arctan(tanPAsF))
-        self.PAsDeltaAbs = np.abs(self.PAsJ - self.PAsF)
-        self.PAsDeltaAbs = np.minimum(self.PAsDeltaAbs, 180 - self.PAsDeltaAbs)
-        return self.PAsDeltaAbs
+            # Interpolate linearly between the last grid point inside the interval and the first one outside.
+            fraction = (logLikelihoods[index] - threshold) / (logLikelihoods[index] - logLikelihoods[index + step]) # in 1
+            bounds.append(kappasJet[index] + fraction * (kappasJet[index + step] - kappasJet[index]))
+    significance = np.sign(kappasJet[indexMax]) * np.sqrt(2 * (logLikelihoods[indexMax] - logLikelihoods[indexZero])) # in sigma
+    return kappasJet[indexMax], bounds[0], bounds[1], significance

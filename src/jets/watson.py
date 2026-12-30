@@ -111,11 +111,24 @@ def MLEKappa(MLEExpressionData, kappaHalfWidth = 10., kappaStepSize = 1e-2):
 
 
 def sampleZsWatson(kappa,
-                   numberOfSamples,   # in 1
+                   FZs,               # in 1; quantiles, uniform on [0, 1)
                    xStepGrid = 1e-3): # Achieve a resolution of at least 'xStepGrid'.
     """
+    Sample Z = cos A from the Watson distribution of concentration 'kappa', whose probability density is proportional to
+    exp(kappa Z^2) on [-1, 1], by inverse transform sampling: the quantiles 'FZs' are mapped through the inverse of the
+    cumulative distribution function. The caller draws the quantiles, so that passing the same quantiles for different
+    'kappa' gives common random numbers: samples, and statistics of them, then change smoothly with 'kappa'.
+
+    Parameters
+    ----------
+    kappa     : float; concentration, in 1; may be np.inf (full polar alignment)
+    FZs       : array of shape (n,); quantiles, uniform on [0, 1), as from 'RNG.uniform(size = n)'
+    xStepGrid : float; resolution of the inverse imaginary error function, interpolated on a grid (for 0 < 'kappa' < np.inf)
+
+    Returns
+    -------
+    array of shape (n,); Zs, in [-1, 1]
     """
-    FZs = np.random.uniform(0, 1, numberOfSamples)
     if   (kappa < 0):
         Zs = erfinv((2 * FZs - 1) * erf(np.sqrt(-kappa))) / np.sqrt(-kappa)
     elif (kappa == 0):
@@ -123,7 +136,7 @@ def sampleZsWatson(kappa,
     elif (kappa > 0):
         if (kappa == np.inf):
             # This case represents full polar alignment. 'Zs' is populated with floats -1. and +1.; they occur with equal probability.
-            Zs = np.round(np.random.rand(numberOfSamples)) * 2 - 1 # Create numbers 0. and 1. through rounding, then 0. and 2., then -1. and +1.
+            Zs = np.where(FZs < .5, -1., 1.)
         else:
             # Calculate inverse imaginary error function arguments (IIEFAs).
             IIEFAs    = (2 * FZs - 1) * erfi(np.sqrt(kappa))
