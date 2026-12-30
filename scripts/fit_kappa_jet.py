@@ -6,6 +6,8 @@ The forward model is that of Sect. 3.5.1 of the paper (Eqs. 7-9): the true filam
 follow the Watson distribution about them, and the measured filament axes deviate from the true ones by errors drawn
 from the budget. For each kappa_j, the model APAD density is a Fourier series whose coefficients are estimated from
 'APAD_NUMBER_OF_SAMPLES' Monte Carlo samples, with the same random numbers for every kappa_j (see 'drawVariablesModel').
+Each sample and budget has its own random number generator, seeded from 'SEED' and their labels, so that its result does
+not depend on which other samples and budgets are fitted.
 Budget B0 is no filament orientation error; B1-B3 are read from the files of 'find_filament_orientation_errors_total.py',
 and skipped when missing. Saves the log-likelihoods per sample to 'DIR_OUTPUT' and prints, per budget, the maximum
 likelihood estimate, the 68% likelihood interval, and the significance of kappa_j != 0.
@@ -27,7 +29,6 @@ kappasJet    = np.linspace(-20, 10, num = 300 + 1) # in 1; contains 0
 # Initialize paths.
 pathCatalogueJet = DIR_OUTPUT / "catalogues" / "summary_catalogue15.fits" # provisional source of jet position angles; lists both samples
 
-RNG = np.random.default_rng(SEED)
 for labelSample in labelsSample:
     APADs, _       = loadAPADs(DIR_OUTPUT / "catalogues" / f"catalogue_filament_{labelSample}_mean.xlsx", pathCatalogueJet, labelMethod) # in deg
     logLikelihoods = {}
@@ -42,6 +43,7 @@ for labelSample in labelsSample:
             continue
 
         # Tabulate the model's Fourier coefficients on the grid, and evaluate the likelihood of the observed APADs.
+        RNG                         = np.random.default_rng([SEED, *f"{labelSample} {labelBudget}".encode()])
         variables                   = drawVariablesModel(anglesErrorFilament, RNG, APAD_NUMBER_OF_SAMPLES)
         coefficientsModel           = np.array([calculateCoefficientsFourier(sampleAPADsModel(kappaJet, variables), APAD_NUMBER_OF_TERMS)
                                                 for kappaJet in kappasJet]) # in 1
